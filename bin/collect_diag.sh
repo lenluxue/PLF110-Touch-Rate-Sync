@@ -2,24 +2,32 @@
 
 MODDIR=${0%/*}
 MODDIR=${MODDIR%/*}
-STATE_DIR=/data/adb/touch_rate_sync
+STATE_DIR=${TRS_STATE_DIR:-/data/adb/touch_rate_sync}
+CONFIG_FILE=${TRS_CONFIG:-$MODDIR/config.conf}
+TOUCH_HIDL=/odm/bin/touchHidlTest
+TOUCH_NODE=182
+HIDL_DEVICE=0
+TIMEOUT=/system/bin/timeout
 TS=$(date +%Y%m%d_%H%M%S)
-NAME="touch_rate_sync_diag_$TS"
+NAME="touch_rate_sync_diag_${TS}_$$"
 TMP="/data/local/tmp/$NAME"
 OUT=
 
+[ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+
 say() { printf '%s\n' "$*"; }
 has() { command -v "$1" >/dev/null 2>&1; }
-run_to() { "$@" > "$1" 2>&1; }
 
 if [ ! -d "$MODDIR" ]; then
     say "诊断失败：模块目录不存在：$MODDIR"
     exit 1
 fi
-if ! mkdir -p "$TMP" 2>/dev/null; then
+if ! mkdir "$TMP" 2>/dev/null; then
     say "诊断失败：无法创建临时目录。"
     exit 1
 fi
+chmod 0700 "$TMP" 2>/dev/null || true
+trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/模块" "$TMP/触控" "$TMP/显示" "$TMP/系统" "$TMP/日志" "$TMP/工具"
 
@@ -51,6 +59,13 @@ mkdir -p "$TMP/模块" "$TMP/触控" "$TMP/显示" "$TMP/系统" "$TMP/日志" "
     echo '===== 状态文件 ====='
     cat "$STATE_DIR/status" 2>/dev/null || echo '状态文件不存在'
     echo
+    echo '===== 运行模式 ====='
+    if [ -r "$STATE_DIR/mode" ]; then
+        cat "$STATE_DIR/mode"
+    else
+        echo '默认 2.5×'
+    fi
+    echo
     echo '===== 配置文件 ====='
     cat "$MODDIR/config.conf" 2>/dev/null
     echo
@@ -63,18 +78,21 @@ mkdir -p "$TMP/模块" "$TMP/触控" "$TMP/显示" "$TMP/系统" "$TMP/日志" "
 
 {
     echo '===== 当前触控上报率（只读） ====='
-    if [ -x /odm/bin/touchHidlTest ]; then
-        timeout 5 /odm/bin/touchHidlTest -c rb 0 182 2>&1
+    if [ -x "$TOUCH_HIDL" ]; then
+        "$TIMEOUT" 5 "$TOUCH_HIDL" -c rb "$HIDL_DEVICE" "$TOUCH_NODE" 2>&1
     else
-        echo '未找到 /odm/bin/touchHidlTest'
+        echo "未找到 $TOUCH_HIDL"
     fi
     echo
     echo '===== 触控相关节点 ====='
-    ls -la /proc/touchpanel /dev/tcm_hbp\* /dev/input 2>&1
+    ls -la /proc/touchpanel /dev/input 2>&1
+    for dev_node in /dev/tcm_hbp*; do
+        [ -e "$dev_node" ] && ls -la "$dev_node" 2>&1
+    done
     for f in /proc/touchpanel/report_rate /proc/touchpanel/rate_white_list /proc/touchpanel/debug_info/main_register; do
         if [ -r "$f" ]; then
             echo "===== $f ====="
-            timeout 5 cat "$f" 2>&1 | head -n 120
+            "$TIMEOUT" 5 cat "$f" 2>&1 | head -n 120
         fi
     done
     echo
@@ -87,13 +105,13 @@ mkdir -p "$TMP/模块" "$TMP/触控" "$TMP/显示" "$TMP/系统" "$TMP/日志" "
 
 {
     echo '===== 当前显示模式与刷新率 ====='
-    timeout 8 cmd display get-displays 2>&1
+    "$TIMEOUT" 8 cmd display get-displays 2>&1
     echo
     echo '===== dumpsys display 摘要 ====='
-    timeout 10 dumpsys display 2>/dev/null | grep -iE 'mActiveModeId|renderFrameRate|DisplayDeviceInfo|supportedModes|refreshRateOverride' | head -n 80
+    "$TIMEOUT" 10 dumpsys display 2>/dev/null | grep -iE 'mActiveModeId|renderFrameRate|DisplayDeviceInfo|supportedModes|refreshRateOverride' | head -n 80
     echo
     echo '===== SurfaceFlinger 刷新率摘要 ====='
-    timeout 10 dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'RefreshRateSelector|activeMode=|DisplayMode' | tail -n 60
+    "$TIMEOUT" 10 dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'RefreshRateSelector|activeMode=|DisplayMode' | tail -n 60
     echo
     echo '===== 刷新率相关设置 ====='
     for key in system/peak_refresh_rate system/min_refresh_rate system/user_refresh_rate system/default_refresh_rate; do
@@ -110,7 +128,7 @@ mkdir -p "$TMP/模块" "$TMP/触控" "$TMP/显示" "$TMP/系统" "$TMP/日志" "
     tail -n 200 "$STATE_DIR/service.log" 2>/dev/null
     echo
     echo '===== 相关 logcat（最近 1200 行匹配） ====='
-    timeout 15 logcat -d -v threadtime -t 2500 2>/dev/null | grep -iE 'touch|tcm|hbp|syna|touch_rate_sync' | tail -n 1200
+    "$TIMEOUT" 15 logcat -d -v threadtime -t 2500 2>/dev/null | grep -iE 'touch|tcm|hbp|syna|touch_rate_sync' | tail -n 1200
 } > "$TMP/日志/触控日志.txt" 2>&1
 
 {

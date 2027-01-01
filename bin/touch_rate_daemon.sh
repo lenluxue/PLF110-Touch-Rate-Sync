@@ -9,6 +9,7 @@ PIDFILE=$STATE_DIR/pid
 LOCKDIR=$STATE_DIR/lock
 STATUS=$STATE_DIR/status
 LOG=$STATE_DIR/daemon.log
+MODE_FILE=$STATE_DIR/mode
 
 POLL_INTERVAL=3
 WATCHDOG_INTERVAL=1.5
@@ -18,8 +19,6 @@ SUPPORTED_RATES="120 180 240 288 360"
 FALLBACK=nearest_high
 SCALE_NUM=5
 SCALE_DEN=2
-ONLY_FOR_LISTED_APPS=0
-APP_LIST_FILE=apps.txt
 RESTORE_RATE=0
 RESTORE_ON_EXIT=1
 DRY_RUN=0
@@ -32,11 +31,6 @@ ALLOWED_PROJECTS=24825
 
 CONFIG_FILE=${TRS_CONFIG:-$MODDIR/config.conf}
 [ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
-
-case "$APP_LIST_FILE" in
-    /*) ;;
-    *) APP_LIST_FILE=$MODDIR/$APP_LIST_FILE ;;
-esac
 
 mkdir -p "$STATE_DIR" 2>/dev/null || exit 1
 chmod 0700 "$STATE_DIR" 2>/dev/null || true
@@ -53,6 +47,92 @@ log() {
     fi
     printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null || true
 }
+
+if [ ! -r "$MODDIR/bin/rate_logic.sh" ]; then
+    log "ERROR missing rate_logic.sh"
+    exit 1
+fi
+. "$MODDIR/bin/rate_logic.sh"
+
+validate_config() {
+    if is_uint "$LOG_MAX_BYTES"; then
+        LOG_MAX_BYTES=$(normalize_uint "$LOG_MAX_BYTES")
+    fi
+    if ! is_uint "$LOG_MAX_BYTES" || [ "$LOG_MAX_BYTES" -lt 1 ]; then
+        LOG_MAX_BYTES=131072
+    fi
+
+    if is_uint "$POLL_INTERVAL"; then
+        POLL_INTERVAL=$(normalize_uint "$POLL_INTERVAL")
+    fi
+    if ! is_uint "$POLL_INTERVAL" || [ "$POLL_INTERVAL" -lt 1 ]; then
+        log "WARNING invalid POLL_INTERVAL=${POLL_INTERVAL:-empty}; using 3"
+        POLL_INTERVAL=3
+    fi
+
+    if ! is_positive_number "$WATCHDOG_INTERVAL"; then
+        log "WARNING invalid WATCHDOG_INTERVAL=${WATCHDOG_INTERVAL:-empty}; using 1.5"
+        WATCHDOG_INTERVAL=1.5
+    fi
+
+    if ! is_uint "$RESTORE_RATE"; then
+        log "WARNING invalid RESTORE_RATE=${RESTORE_RATE:-empty}; using 0"
+        RESTORE_RATE=0
+    fi
+    RESTORE_RATE=$(normalize_uint "$RESTORE_RATE")
+
+    if ! is_uint "$SCALE_NUM"; then
+        log "WARNING invalid SCALE_NUM=${SCALE_NUM:-empty}; using 5"
+        SCALE_NUM=5
+    fi
+    SCALE_NUM=$(normalize_uint "$SCALE_NUM")
+
+    if is_uint "$SCALE_DEN"; then
+        SCALE_DEN=$(normalize_uint "$SCALE_DEN")
+    fi
+    if ! is_uint "$SCALE_DEN" || [ "$SCALE_DEN" -lt 1 ]; then
+        log "WARNING invalid SCALE_DEN=${SCALE_DEN:-empty}; using 2"
+        SCALE_DEN=2
+    fi
+
+    case "$FALLBACK" in
+        nearest|nearest_high|floor|ceil) ;;
+        *)
+            log "WARNING invalid FALLBACK=${FALLBACK:-empty}; using nearest_high"
+            FALLBACK=nearest_high
+            ;;
+    esac
+
+    case "$RESTORE_ON_EXIT" in
+        0|1) ;;
+        *)
+            log "WARNING invalid RESTORE_ON_EXIT=${RESTORE_ON_EXIT:-empty}; using 1"
+            RESTORE_ON_EXIT=1
+            ;;
+    esac
+
+    case "$DRY_RUN" in
+        0|1) ;;
+        *)
+            log "WARNING invalid DRY_RUN=${DRY_RUN:-empty}; using 0"
+            DRY_RUN=0
+            ;;
+    esac
+
+    valid_rates=
+    for rate in $SUPPORTED_RATES; do
+        is_uint "$rate" || continue
+        rate=$(normalize_uint "$rate")
+        valid_rates=${valid_rates:+$valid_rates }$rate
+    done
+    if [ -z "$valid_rates" ]; then
+        log "WARNING invalid SUPPORTED_RATES; using defaults"
+        valid_rates="120 180 240 288 360"
+    fi
+    SUPPORTED_RATES=$valid_rates
+}
+
+validate_config
 
 if [ ! -r "$MODDIR/bin/device_check.sh" ]; then
     log "ERROR missing device_check.sh"
@@ -73,19 +153,12 @@ log_limited() {
 }
 
 read_rate() {
-    local rate_output= rate_line= rate_digit=
-    RATE_VALUE=
-    rate_output=$(/system/bin/timeout 2 "$TOUCH_HIDL" -c rb "$HIDL_DEVICE" "$TOUCH_NODE" 2>&1) || return 1
-    rate_line=${rate_output##*'
-'}
-    while [ -n "$rate_line" ]; do
-        rate_digit=${rate_line%"${rate_line#?}"}
-        rate_line=${rate_line#?}
-        case "$rate_digit" in
-            [0-9]) RATE_VALUE=$RATE_VALUE$rate_digit ;;
-        esac
-    done
-    [ -n "$RATE_VALUE" ]
+    local rate_output=
+    rate_output=$(/system/bin/timeout 2 "$TOUCH_HIDL" -c rb "$HIDL_DEVICE" "$TOUCH_NODE" 2>&1) || {
+        RATE_VALUE=
+        return 1
+    }
+    parse_rate_output "$rate_output"
 }
 
 write_rate() {
@@ -126,9 +199,8 @@ write_rate() {
 }
 
 read_display() {
-    local display_output= display_line= display_state=UNKNOWN
-    local display_render= display_integer= display_fraction= display_digit=0
-    display_output=$(/system/bin/timeout 4 cmd display get-displays 2>/dev/null) || return 1
+    local display_output= display_line=
+    display_output=$(/system/bin/timeout 4 cmd display get-displays 2>/dev/null) || display_output=
     while IFS= read -r display_line; do
         case "$display_line" in
             'Display id '*) break ;;
@@ -138,46 +210,14 @@ $display_output
 EOF
     case "$display_line" in
         'Display id '*) ;;
-        *) return 1 ;;
-    esac
-
-    case "$display_line" in
-        *', state '*)
-            display_state=${display_line#*', state '}
-            display_state=${display_state%%,*}
-            case "$display_state" in
-                ''|*[!A-Z_]*) display_state=UNKNOWN ;;
-            esac
+        *)
+            display_output=$(/system/bin/timeout 5 dumpsys display 2>/dev/null) || display_output=
+            display_line=$(printf '%s\n' "$display_output" | grep -m 1 'DisplayDeviceInfo{.*renderFrameRate ' | head -n 1)
+            [ -n "$display_line" ] || return 1
+            log_limited "cmd display failed; using dumpsys fallback"
             ;;
     esac
-    case "$display_line" in
-        *'renderFrameRate '*)
-            display_render=${display_line#*'renderFrameRate '}
-            display_render=${display_render%%,*}
-            ;;
-        *) return 1 ;;
-    esac
-    case "$display_render" in
-        ''|*[!0-9.]*) return 1 ;;
-    esac
-    display_integer=${display_render%%.*}
-    [ -n "$display_integer" ] || return 1
-    case "$display_render" in
-        *.*)
-            display_fraction=${display_render#*.}
-            case "$display_fraction" in
-                *[!0-9]*) return 1 ;;
-            esac
-            display_digit=${display_fraction%"${display_fraction#?}"}
-            ;;
-    esac
-
-    REFRESH=$((10#$display_integer))
-    if [ "${display_digit:-0}" -ge 5 ]; then
-        REFRESH=$((REFRESH + 1))
-    fi
-    SCREEN_STATE=$display_state
-    return 0
+    parse_display_record "$display_line"
 }
 
 read_screen_fallback() {
@@ -190,139 +230,12 @@ read_screen_fallback() {
     return 0
 }
 
-read_foreground() {
-    pkg=$(/system/bin/timeout 4 dumpsys window 2>/dev/null | sed -n 's/.*mFocusedApp=ActivityRecord{[^ ]* u[0-9][0-9]* \([^ /]*\)\/.*/\1/p' | head -n 1)
-
-    if [ -z "$pkg" ]; then
-        pkg=$(/system/bin/timeout 4 dumpsys activity activities 2>/dev/null | sed -n 's/.*topResumedActivity=ActivityRecord{[^ ]* u[0-9][0-9]* \([^ /]*\)\/.*/\1/p' | head -n 1)
-    fi
-
-    FOREGROUND=${pkg:-?}
-}
-
-check_app_allowed() {
-    if [ "$ONLY_FOR_LISTED_APPS" != 1 ]; then
-        APP_ALLOWED=1
-        return 0
-    fi
-
-    APP_ALLOWED=0
-    [ -r "$APP_LIST_FILE" ] || return 0
-
-    while IFS= read -r line; do
-        line=${line%%#*}
-        line=$(printf '%s' "$line" | tr -d '[:space:]')
-        [ -n "$line" ] || continue
-        if [ "$line" = "$FOREGROUND" ]; then
-            APP_ALLOWED=1
-            return 0
-        fi
-    done < "$APP_LIST_FILE"
-}
-
-target_from_map() {
-    refresh=$1
-    for pair in $RATE_MAP; do
-        case "$pair" in
-            *:*) ;;
-            *) continue ;;
-        esac
-        key=${pair%%:*}
-        value=${pair#*:}
-        if [ "$key" = "$refresh" ]; then
-            printf '%s\n' "$value"
-            return 0
-        fi
-    done
-    return 1
-}
-
-choose_closest() {
-    wanted=$1
-    best=
-
-    case "$FALLBACK" in
-        floor)
-            for rate in $SUPPORTED_RATES; do
-                if [ "$rate" -le "$wanted" ]; then
-                    if [ -z "$best" ] || [ "$rate" -gt "$best" ]; then
-                        best=$rate
-                    fi
-                fi
-            done
-            ;;
-        ceil)
-            for rate in $SUPPORTED_RATES; do
-                if [ "$rate" -ge "$wanted" ]; then
-                    if [ -z "$best" ] || [ "$rate" -lt "$best" ]; then
-                        best=$rate
-                    fi
-                fi
-            done
-            ;;
-        *)
-            best_delta=
-            for rate in $SUPPORTED_RATES; do
-                delta=$((rate - wanted))
-                [ "$delta" -lt 0 ] && delta=$((-delta))
-                if [ -z "$best" ] || [ "$delta" -lt "$best_delta" ]; then
-                    best=$rate
-                    best_delta=$delta
-                elif [ "$delta" -eq "$best_delta" ] && [ "$rate" -gt "$best" ]; then
-                    best=$rate
-                fi
-            done
-            ;;
-    esac
-
-    [ -n "$best" ] || best=$wanted
-    printf '%s\n' "$best"
-}
-
-target_for_refresh() {
-    refresh=$1
-    mapped=$(target_from_map "$refresh" 2>/dev/null) || mapped=
-    if [ -n "$mapped" ]; then
-        printf '%s\n' "$mapped"
-        return 0
-    fi
-
-    if [ "$SCALE_DEN" -le 0 ]; then
-        printf '0\n'
-        return 0
-    fi
-
-    wanted=$((refresh * SCALE_NUM / SCALE_DEN))
-    choose_closest "$wanted"
-}
-
-effective_for_target() {
-    refresh=$1
-    rate=$2
-    for pair in ${EFFECTIVE_RATE_MAP:-}; do
-        case "$pair" in
-            *:*:*) ;;
-            *) continue ;;
-        esac
-        key=${pair%%:*}
-        rest=${pair#*:}
-        node_rate=${rest%%:*}
-        effective_rate=${rest#*:}
-        if [ "$key" = "$refresh" ] && [ "$node_rate" = "$rate" ]; then
-            printf '%s\n' "$effective_rate"
-            return 0
-        fi
-    done
-    printf '%s\n' "$rate"
-}
-
 status_write() {
     {
         printf 'time=%s\n' "$(date '+%F %T')"
         printf 'screen=%s\n' "$SCREEN_STATE"
         printf 'refresh=%s\n' "$REFRESH"
-        printf 'foreground=%s\n' "$FOREGROUND"
-        printf 'app_allowed=%s\n' "$APP_ALLOWED"
+        printf 'mode=%s\n' "$MODE"
         printf 'node_target=%s\n' "$TARGET"
         printf 'effective_target=%s\n' "$EFFECTIVE_TARGET"
         printf 'node_current=%s\n' "$CURRENT"
@@ -353,8 +266,7 @@ echo $$ > "$PIDFILE"
 cleanup() {
     trap - EXIT INT TERM HUP
     if [ "${RESTORE_ON_EXIT:-1}" = 1 ] && [ "${DRY_RUN:-0}" != 1 ]; then
-        /system/bin/timeout 2 "$TOUCH_HIDL" -c wb "$HIDL_DEVICE" "$TOUCH_NODE" "$RESTORE_RATE" >/dev/null 2>&1 || true
-        log "exit restore rate=$RESTORE_RATE"
+        write_rate "$RESTORE_RATE" "exit" || true
     fi
     rm -f "$PIDFILE"
     rmdir "$LOCKDIR" 2>/dev/null || true
@@ -378,16 +290,17 @@ LAST_LOG_ERR=0
 HAVE_DISPLAY=0
 SCREEN_STATE=UNKNOWN
 REFRESH=0
-FOREGROUND=-
-[ "$ONLY_FOR_LISTED_APPS" = 1 ] || FOREGROUND=all
 TARGET=$RESTORE_RATE
 EFFECTIVE_TARGET=$RESTORE_RATE
 CURRENT=-
-APP_ALLOWED=1
 LAST_APPLIED=-
 LAST_REASON=startup
+MODE=2.5
+LAST_MODE=
 
-log "start pid=$$ config=$CONFIG_FILE dry_run=$DRY_RUN device=$DEVICE_SUMMARY"
+read_mode
+LAST_MODE=$MODE
+log "start pid=$$ config=$CONFIG_FILE dry_run=$DRY_RUN mode=$MODE device=$DEVICE_SUMMARY"
 status_write
 
 while :; do
@@ -402,31 +315,21 @@ while :; do
 
     now=$(date +%s)
     if [ "$now" -ge "$NEXT_POLL" ]; then
+        read_mode
+        if [ "$MODE" != "$LAST_MODE" ]; then
+            log "mode=$MODE"
+            LAST_MODE=$MODE
+        fi
         if read_display; then
             HAVE_DISPLAY=1
-            if [ "$ONLY_FOR_LISTED_APPS" = 1 ]; then
-                if [ "$SCREEN_STATE" = ON ]; then
-                    read_foreground
-                else
-                    FOREGROUND=off
-                fi
-            fi
         else
             log_limited "display read failed"
-            if read_screen_fallback && [ "$SCREEN_STATE" != ON ] && [ "$ONLY_FOR_LISTED_APPS" = 1 ]; then
-                FOREGROUND=off
-            fi
+            read_screen_fallback || true
         fi
 
-        if [ "$HAVE_DISPLAY" = 1 ] && [ "$SCREEN_STATE" = ON ]; then
-            check_app_allowed
-            if [ "$APP_ALLOWED" = 1 ] && [ "$REFRESH" -gt 0 ]; then
-                TARGET=$(target_for_refresh "$REFRESH")
-                EFFECTIVE_TARGET=$(effective_for_target "$REFRESH" "$TARGET")
-            else
-                TARGET=$RESTORE_RATE
-                EFFECTIVE_TARGET=$TARGET
-            fi
+        if [ "$HAVE_DISPLAY" = 1 ] && [ "$SCREEN_STATE" = ON ] && [ "$REFRESH" -gt 0 ]; then
+            TARGET=$(target_for_mode "$REFRESH" "$MODE")
+            EFFECTIVE_TARGET=$(effective_for_target "$REFRESH" "$TARGET")
         else
             TARGET=$RESTORE_RATE
             EFFECTIVE_TARGET=$TARGET
@@ -438,7 +341,7 @@ while :; do
 
     if [ "$DRY_RUN" = 1 ]; then
         if [ "$TARGET" != "$LAST_APPLIED" ]; then
-            log "DRY-RUN target=$TARGET refresh=$REFRESH screen=$SCREEN_STATE app=$FOREGROUND"
+            log "DRY-RUN target=$TARGET refresh=$REFRESH screen=$SCREEN_STATE"
             LAST_APPLIED=$TARGET
             status_write
         fi
@@ -446,12 +349,13 @@ while :; do
         continue
     fi
 
-    if [ "$HAVE_DISPLAY" = 1 ] && [ "$SCREEN_STATE" = ON ] && [ "$APP_ALLOWED" = 1 ] && [ "$TARGET" -gt 0 ]; then
+    if [ "$HAVE_DISPLAY" = 1 ] && [ "$SCREEN_STATE" = ON ] && [ "$TARGET" -gt 0 ]; then
         read_rate 2>/dev/null || true
         CURRENT=$RATE_VALUE
         if [ "$CURRENT" != "$TARGET" ]; then
-            write_rate "$TARGET" "sync refresh=$REFRESH app=$FOREGROUND current=${CURRENT:-unknown} effective=$EFFECTIVE_TARGET"
-            LAST_APPLIED=$TARGET
+            if write_rate "$TARGET" "sync refresh=$REFRESH current=${CURRENT:-unknown} effective=$EFFECTIVE_TARGET"; then
+                LAST_APPLIED=$TARGET
+            fi
             status_write
         fi
     else
@@ -459,13 +363,15 @@ while :; do
             read_rate 2>/dev/null || true
             CURRENT=$RATE_VALUE
             if [ "$CURRENT" != "$RESTORE_RATE" ]; then
-                write_rate "$RESTORE_RATE" "inactive screen=$SCREEN_STATE app=$FOREGROUND"
+                if write_rate "$RESTORE_RATE" "inactive screen=$SCREEN_STATE"; then
+                    LAST_APPLIED=$RESTORE_RATE
+                fi
+            else
+                LAST_APPLIED=$RESTORE_RATE
             fi
-            LAST_APPLIED=$RESTORE_RATE
             status_write
         fi
     fi
 
     sleep "$WATCHDOG_INTERVAL"
 done
-

@@ -4,6 +4,10 @@ MODDIR=${0%/*}
 STATE_DIR=${TRS_STATE_DIR:-/data/adb/touch_rate_sync}
 DAEMON=$MODDIR/bin/touch_rate_daemon.sh
 CONFIG_FILE=${TRS_CONFIG:-$MODDIR/config.conf}
+TIMEOUT=/system/bin/timeout
+TOUCH_HIDL=/odm/bin/touchHidlTest
+TOUCH_NODE=182
+HIDL_DEVICE=0
 
 ALLOWED_MODELS=PLF110
 ALLOWED_PROJECTS=24825
@@ -35,9 +39,14 @@ while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$i" -lt 120 ]; do
     i=$((i + 1))
 done
 
+if [ ! -x "$TOUCH_HIDL" ]; then
+    log_service "ERROR missing touch control binary: $TOUCH_HIDL"
+    exit 1
+fi
+
 i=0
 while [ "$i" -lt 60 ]; do
-    if /odm/bin/touchHidlTest -c ab 0 182 2>&1 | grep -q 'binder: support'; then
+    if "$TIMEOUT" 2 "$TOUCH_HIDL" -c ab "$HIDL_DEVICE" "$TOUCH_NODE" 2>&1 | grep -q 'binder: support'; then
         break
     fi
     sleep 1
@@ -55,4 +64,3 @@ if command -v setsid >/dev/null 2>&1; then
 else
     ASH_STANDALONE=1 "$BUSYBOX" sh "$DAEMON" </dev/null >/dev/null 2>&1 &
 fi
-
