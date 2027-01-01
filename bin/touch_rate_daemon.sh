@@ -26,8 +26,6 @@ LOG_MAX_BYTES=131072
 TOUCH_HIDL=/odm/bin/touchHidlTest
 TOUCH_NODE=182
 HIDL_DEVICE=0
-ALLOWED_MODELS=PLF110
-ALLOWED_PROJECTS=24825
 
 CONFIG_FILE=${TRS_CONFIG:-$MODDIR/config.conf}
 [ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
@@ -134,16 +132,6 @@ validate_config() {
 
 validate_config
 
-if [ ! -r "$MODDIR/bin/device_check.sh" ]; then
-    log "ERROR missing device_check.sh"
-    exit 1
-fi
-. "$MODDIR/bin/device_check.sh"
-if ! device_check; then
-    log "device check failed: $DEVICE_SUMMARY"
-    exit 1
-fi
-
 log_limited() {
     now=$(date +%s)
     if [ $((now - LAST_LOG_ERR)) -ge 60 ]; then
@@ -241,7 +229,6 @@ status_write() {
         printf 'node_current=%s\n' "$CURRENT"
         printf 'last_reason=%s\n' "$LAST_REASON"
         printf 'dry_run=%s\n' "$DRY_RUN"
-        printf 'device=%s\n' "$DEVICE_SUMMARY"
         printf 'pid=%s\n' "$$"
     } > "$STATUS.tmp" 2>/dev/null && mv -f "$STATUS.tmp" "$STATUS" 2>/dev/null || rm -f "$STATUS.tmp"
 }
@@ -300,7 +287,7 @@ LAST_MODE=
 
 read_mode
 LAST_MODE=$MODE
-log "start pid=$$ config=$CONFIG_FILE dry_run=$DRY_RUN mode=$MODE device=$DEVICE_SUMMARY"
+log "start pid=$$ config=$CONFIG_FILE dry_run=$DRY_RUN mode=$MODE"
 status_write
 
 while :; do

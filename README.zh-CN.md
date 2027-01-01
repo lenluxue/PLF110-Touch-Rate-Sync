@@ -8,15 +8,10 @@
 模块只使用系统现有的 Binder 触控接口，不修改分区，也不修改 `/system`、
 `/vendor` 或 `/odm` 下的文件。
 
-## 设备要求
+## 运行要求
 
-服务启动前会校验 `ro.product.model`、`ro.product.vendor.model`、
-`ro.product.device` 和 `ro.boot.prjname`。默认只允许：
-
-- `ALLOWED_MODELS="PLF110"`
-- `ALLOWED_PROJECTS="24825"`
-
-设备不匹配时，服务会直接退出，不会写入触控节点。
+服务启动前不再校验机型或项目号；仍需设备提供兼容的触控 Binder 节点和
+`/odm/bin/touchHidlTest`。其他硬件可能没有相同接口，或支持的上报率值不同。
 
 ## 功能
 
@@ -81,8 +76,7 @@ raw 0；另在屏蔽 `cmd` 的 `DRY_RUN` 中验证了 120Hz 的 `dumpsys display
 
 本次针对子进程创建开销优化，不靠延长轮询周期掩盖活动：使用 KernelSU 自带的
 BusyBox standalone Shell；HIDL 末行数字及首条显示记录改用 Shell 内建解析；
-保留写后读回、重试、
-设备校验、单实例锁和退出恢复；超时工具显式使用 `/system/bin/timeout`。
+保留写后读回、重试、单实例锁和退出恢复；超时工具显式使用 `/system/bin/timeout`。
 
 2026-11-01 在同一台 PLF110 上连续短测，按后台自身及已回收子进程累计 CPU 时间，
 约从**单核 17.9% 降至 2.22%**（修改前 12.57 秒、修改后 12.59 秒，约下降 88%）。
@@ -139,8 +133,6 @@ kill "$(cat /data/adb/touch_rate_sync/pid)"
 - `FALLBACK`：未配置刷新率的回退策略。
 - `DRY_RUN=1`：只记录日志，不写入触点。
 - `RESTORE_RATE`：失活时恢复的值，默认 `0`。
-- `ALLOWED_MODELS`：允许的设备型号，默认 `PLF110`。
-- `ALLOWED_PROJECTS`：允许的项目号，默认 `24825`。
 
 ## 运行文件
 
@@ -173,7 +165,7 @@ sh tests/action_menu_test.sh
 ## 注意
 
 - 较高的触控上报率会增加触控 IC 的功耗和发热。
-- 本模块仅适用于 PLF110 / S3910。
+- 本模块按 PLF110 / S3910 实测；安装时不再校验机型或项目号。
 
 ## 许可证
 

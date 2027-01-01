@@ -9,9 +9,6 @@ TOUCH_HIDL=/odm/bin/touchHidlTest
 TOUCH_NODE=182
 HIDL_DEVICE=0
 
-ALLOWED_MODELS=PLF110
-ALLOWED_PROJECTS=24825
-
 [ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
 
 [ -e "$MODDIR/disable" ] && exit 0
@@ -22,16 +19,6 @@ chmod 0700 "$STATE_DIR" 2>/dev/null
 log_service() {
     printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$STATE_DIR/daemon.log" 2>/dev/null || true
 }
-
-if [ ! -r "$MODDIR/bin/device_check.sh" ]; then
-    log_service "ERROR missing device_check.sh"
-    exit 1
-fi
-. "$MODDIR/bin/device_check.sh"
-if ! device_check; then
-    log_service "device check failed: $DEVICE_SUMMARY"
-    exit 0
-fi
 
 i=0
 while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$i" -lt 120 ]; do

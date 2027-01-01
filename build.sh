@@ -21,7 +21,6 @@ FILES="
     bin/collect_diag.sh
     bin/touch_rate_daemon.sh
     bin/rate_logic.sh
-    bin/device_check.sh
 "
 
 cd "$ROOT"

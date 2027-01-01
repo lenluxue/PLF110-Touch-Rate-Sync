@@ -8,12 +8,12 @@ Systemless touch report-rate sync module for OnePlus PLF110 / Synaptics S3910.
 It uses the existing Binder touch interface and does not modify partitions or
 files under `/system`, `/vendor`, or `/odm`.
 
-## Device requirement
+## Runtime requirements
 
-The service validates `ro.product.model`, `ro.product.vendor.model`,
-`ro.product.device`, and `ro.boot.prjname` before starting. The defaults are
-`ALLOWED_MODELS="PLF110"` and `ALLOWED_PROJECTS="24825"`. A mismatched device
-causes the service to exit without writing the touch node.
+No device model or project-number gate is applied at startup. The module still
+requires a device that provides the compatible touch Binder node and
+`/odm/bin/touchHidlTest`; other hardware may not expose the same interface or
+support the same report-rate values.
 
 ## Features
 
@@ -97,8 +97,8 @@ The optimization targets subprocess creation rather than hiding activity by
 extending polling intervals. The daemon uses KernelSU's BusyBox standalone shell,
 parses the HIDL readback and first display record with shell built-ins.
 Existing write
-verification, retry, device gating, single-instance locking and exit restoration
-remain in place. `/system/bin/timeout` is explicit to preserve timeout behavior.
+verification, retry, single-instance locking and exit restoration remain in
+place. `/system/bin/timeout` is explicit to preserve timeout behavior.
 
 On 2026-11-01, short consecutive samples on the same PLF110 setup measured daemon
 CPU time including reaped children at approximately **17.9% → 2.22% of one core**
@@ -160,8 +160,6 @@ Edit `/data/adb/modules/plf110_touch_rate_sync/config.conf`:
 - `FALLBACK`: fallback for unmapped refresh rates.
 - `DRY_RUN=1`: log intended changes without writing.
 - `RESTORE_RATE`: value used when inactive, default `0`.
-- `ALLOWED_MODELS`: accepted device model names, default `PLF110`.
-- `ALLOWED_PROJECTS`: accepted project ids, default `24825`.
 
 ## Runtime files
 
@@ -195,7 +193,8 @@ sh tests/action_menu_test.sh
 ## Notes
 
 - Higher touch report rates can increase touch-controller power use and heat.
-- The module is device-specific to PLF110 / S3910.
+- The implementation is tested for PLF110 / S3910; installation no longer
+  checks the device model or project id.
 
 ## License
 

@@ -1,7 +1,7 @@
 id=plf110_touch_rate_sync
 name=PLF110 Touch-Rate-Sync
-version=v1.0.11
-versionCode=10011
+version=v1.0.12
+versionCode=10012
 author=lenluxue
 description=按屏幕刷新率自动同步触控上报率，熄屏恢复默认，支持音量键切换模式。
 updateJson=https://raw.githubusercontent.com/lenluxue/PLF110-Touch-Rate-Sync/main/update.json
