@@ -39,6 +39,10 @@
 移除了可选的 `apps.txt` 白名单和前台应用查询，屏幕亮起时模块对所有应用生效。
 `ONLY_FOR_LISTED_APPS`、`APP_LIST_FILE` 配置项不再存在，`apps.txt` 也不再打包。
 
+## v1.0.11
+
+优化 KernelSU 管理器中显示的模块描述，改为面向用户的简短说明。
+
 ## v1.0.9 Action 菜单
 
 点击模块 Action 按钮后会进入交互菜单：
@@ -106,7 +110,7 @@ S3910 当前只接受 `120/180/240/288/360`。可在 `config.conf` 的
 
 ## 安装
 
-`v1.0.10` 为 **KernelSU 专版**，需要可执行的 `/data/adb/ksu/bin/busybox`。
+`v1.0.11` 为 **KernelSU 专版**，需要可执行的 `/data/adb/ksu/bin/busybox`。
 缺少 BusyBox 时会明确报错并停止启动；本版不支持 Magisk。
 
 使用 KernelSU 安装发行 ZIP 后重启，模块 ID 为 `plf110_touch_rate_sync`，

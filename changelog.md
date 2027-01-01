@@ -2,6 +2,10 @@
 
 # Changelog
 
+## v1.0.11
+
+- 优化模块管理器显示的模块描述，改为面向用户的简短说明。
+
 ## v1.0.10
 
 - 移除应用白名单：删除 `apps.txt`、`ONLY_FOR_LISTED_APPS` 和 `APP_LIST_FILE`。

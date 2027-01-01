@@ -44,6 +44,10 @@ The module now always applies to every app while the screen is on. The
 `ONLY_FOR_LISTED_APPS` and `APP_LIST_FILE` configuration keys no longer exist,
 and `apps.txt` is no longer packaged.
 
+## v1.0.11
+
+The module description shown by KernelSU was shortened to a user-facing summary.
+
 ## v1.0.9 Action menu
 
 The Action button now opens an interactive menu:
@@ -126,7 +130,7 @@ labels for raw controller values, such as `120:288:300` and `144:360:320`.
 
 ## Install
 
-Version `v1.0.10` is a **KernelSU-only** release. It requires an executable
+Version `v1.0.11` is a **KernelSU-only** release. It requires an executable
 `/data/adb/ksu/bin/busybox`; missing BusyBox causes startup to fail explicitly.
 Magisk is not supported by this release.
 
